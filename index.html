@@ -7,6 +7,8 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
     <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.18.6/umd/index.min.js"></script>
+    <!-- Add Supabase CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
         body {
             padding-bottom: 70px;
@@ -206,6 +208,23 @@
             background: white !important;
             color: #dc3545 !important;
         }
+        .sync-status {
+            font-size: 0.8rem;
+            padding: 2px 8px;
+            border-radius: 10px;
+        }
+        .online {
+            background: #28a745;
+            color: white;
+        }
+        .offline {
+            background: #dc3545;
+            color: white;
+        }
+        .syncing {
+            background: #ffc107;
+            color: black;
+        }
     </style>
     <style>
         @font-face {
@@ -222,6 +241,7 @@
         <div class="sinhala-header text-white">ආයුබෝවන්</div>
         <div class="text-white">Pathirage Electronics</div>
         <small class="text-white d-block">Naranovita, Elpitiya | ☎️ 070 607 7 607</small>
+        <div id="connectionStatus" class="sync-status offline">🔴 Offline</div>
     </div>
 </nav>
 
@@ -258,6 +278,10 @@
         </div>
 
         <div class="m-2">
+            <button class="btn btn-outline-primary w-100 mb-2" onclick="syncAllData()">
+                🔄 Sync Data Now
+            </button>
+            
             <h5>📈 Daily & Monthly Profit</h5>
             <div class="card p-3">
                 <div class="d-flex justify-content-between"><strong>Today's Profit:</strong> <span id="dailyProfit">Rs 0.00</span></div>
@@ -633,27 +657,349 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 
 <script>
-// ========== DATA STORAGE ==========
+// ========== SUPABASE SETUP ==========
+// 🔥 REPLACE THESE WITH YOUR SUPABASE CREDENTIALS 🔥
+const SUPABASE_URL = 'https://tklcyayxczebvauyzbah.supabase.co'; // Replace with your URL
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRrbGN5YXl4Y3plYnZhdXl6YmFoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA0NjMxMzMsImV4cCI6MjA3NjAzOTEzM30.ch8m4vdi0nIkRccjFK_VZPjoA4Nnzzgw9jJEW-Wx4nA'; // Replace with your anon key
+
+// Initialize Supabase
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ========== DATA STORAGE WITH SYNC ==========
 let inventory = JSON.parse(localStorage.getItem('inventory')) || [
     { sku: 'SCR-IP13-BLK', name: 'iPhone 13 OLED Screen', category: 'Mobile Screen', stock: 5, price: 12000 },
     { sku: 'BAT-SAM-GAL', name: 'Samsung Galaxy 4000mAh Battery', category: 'Mobile Battery', stock: 12, price: 4500 },
-    { sku: 'CHG-TYPEC-65W', name: 'Type-C 65W Fast Charger', category: 'Charger', stock: 2, price: 3800 },
-    { sku: 'RAM-DDR4-8GB', name: 'DDR4 8GB 2666MHz RAM', category: 'RAM', stock: 8, price: 8900 },
-    { sku: 'CAP-10uF', name: 'Electrolytic Capacitor 10uF', category: 'Capacitor', stock: 100, price: 25 },
-    { sku: 'IC-LM358', name: 'LM358 Dual Op-Amp IC', category: 'IC Chip', stock: 75, price: 80 },
-    { sku: 'DRILL-800W', name: '800W Electric Drill Machine', category: 'Drill Machine', stock: 4, price: 15500 },
-    { sku: 'RICECOOKER-1L', name: '1L Rice Cooker', category: 'Rice Cooker', stock: 6, price: 6800 },
-    { sku: 'NOTEBOOK-A4', name: 'A4 Size Notebook (100pg)', category: 'Notebook', stock: 50, price: 350 },
-    { sku: 'CAR-SPEAKER-6x9', name: '6x9 Car Speaker Pair', category: 'Car Speaker', stock: 7, price: 12500 }
+    { sku: 'CHG-TYPEC-65W', name: 'Type-C 65W Fast Charger', category: 'Charger', stock: 2, price: 3800 }
 ];
-
 let repairs = JSON.parse(localStorage.getItem('repairs')) || [];
 let sales = JSON.parse(localStorage.getItem('sales')) || [];
 let categories = JSON.parse(localStorage.getItem('categories')) || [
     "Mobile Screen", "Mobile Battery", "Charger", "RAM", "SSD", "GPU", "Drill Machine",
-    "Rice Cooker", "Notebook", "Car Speaker", "Resistor", "Capacitor", "CPU", "Motherboard",
-    "Power Bank", "LED Bulb", "Textbook", "Air Fryer", "Inverter", "Keyboard"
+    "Rice Cooker", "Notebook", "Car Speaker", "Resistor", "Capacitor"
 ];
+let dues = JSON.parse(localStorage.getItem('dues')) || [];
+
+// ========== OFFLINE/WIFI SYNC SYSTEM ==========
+let isOnline = navigator.onLine;
+let pendingSync = JSON.parse(localStorage.getItem('pendingSync')) || [];
+
+// Check internet connection
+window.addEventListener('online', () => {
+    isOnline = true;
+    document.getElementById('connectionStatus').innerText = '🟢 Online';
+    document.getElementById('connectionStatus').className = 'sync-status online';
+    syncAllData();
+});
+
+window.addEventListener('offline', () => {
+    isOnline = false;
+    document.getElementById('connectionStatus').innerText = '🔴 Offline';
+    document.getElementById('connectionStatus').className = 'sync-status offline';
+});
+
+// ========== SYNC FUNCTIONS ==========
+async function syncAllData() {
+    if (!isOnline) {
+        showSyncNotification('⚠️ No internet connection');
+        return;
+    }
+    
+    try {
+        showSyncNotification('🔄 Syncing data...');
+        document.getElementById('connectionStatus').innerText = '🟡 Syncing';
+        document.getElementById('connectionStatus').className = 'sync-status syncing';
+        
+        // Sync all data types
+        await syncProducts();
+        await syncRepairs();
+        await syncSales();
+        await syncDues();
+        
+        // Process pending sync operations
+        await processPendingSync();
+        
+        showSyncNotification('✅ Sync complete!');
+        document.getElementById('connectionStatus').innerText = '🟢 Online';
+        document.getElementById('connectionStatus').className = 'sync-status online';
+        
+        // Refresh UI
+        setTimeout(() => {
+            updateDashboardStats();
+            renderInventory();
+            renderRepairs('all');
+            renderDashboard();
+        }, 1000);
+        
+    } catch (error) {
+        console.error('Sync failed:', error);
+        showSyncNotification('❌ Sync failed: ' + error.message);
+        document.getElementById('connectionStatus').innerText = '🔴 Sync Failed';
+        document.getElementById('connectionStatus').className = 'sync-status offline';
+    }
+}
+
+async function syncProducts() {
+    try {
+        const { data, error } = await supabase
+            .from('products')
+            .select('*')
+            .order('created_at', { ascending: false });
+        
+        if (error) throw error;
+        
+        if (data && data.length > 0) {
+            // Merge online data with local
+            data.forEach(onlineProduct => {
+                const localIndex = inventory.findIndex(p => p.sku === onlineProduct.sku);
+                if (localIndex === -1) {
+                    // New product from online
+                    inventory.push({
+                        sku: onlineProduct.sku,
+                        name: onlineProduct.name,
+                        category: onlineProduct.category,
+                        stock: onlineProduct.stock,
+                        price: parseFloat(onlineProduct.price)
+                    });
+                } else {
+                    // Update local with online data
+                    inventory[localIndex].stock = onlineProduct.stock;
+                    inventory[localIndex].price = parseFloat(onlineProduct.price);
+                    inventory[localIndex].name = onlineProduct.name;
+                    inventory[localIndex].category = onlineProduct.category;
+                }
+            });
+            
+            localStorage.setItem('inventory', JSON.stringify(inventory));
+        }
+    } catch (error) {
+        console.error('Product sync error:', error);
+        throw error;
+    }
+}
+
+async function syncRepairs() {
+    try {
+        const { data, error } = await supabase
+            .from('repairs')
+            .select('*')
+            .order('created_at', { ascending: false });
+        
+        if (error) throw error;
+        
+        if (data) {
+            repairs = data.map(repair => ({
+                id: repair.id,
+                customerName: repair.customer_name,
+                phone: repair.phone,
+                deviceType: repair.device_type,
+                issue: repair.issue,
+                advance: parseFloat(repair.advance || 0),
+                estimatedCost: parseFloat(repair.estimated_cost || 0),
+                status: repair.status,
+                pickDate: repair.pick_date,
+                deliveryDate: repair.delivery_date,
+                createdAt: repair.created_at
+            }));
+            
+            localStorage.setItem('repairs', JSON.stringify(repairs));
+        }
+    } catch (error) {
+        console.error('Repair sync error:', error);
+        throw error;
+    }
+}
+
+async function syncSales() {
+    try {
+        const { data, error } = await supabase
+            .from('sales')
+            .select('*')
+            .order('created_at', { ascending: false });
+        
+        if (error) throw error;
+        
+        if (data) {
+            sales = data.map(sale => ({
+                id: sale.id,
+                items: sale.items,
+                subtotal: parseFloat(sale.subtotal || 0),
+                paymentMethod: sale.payment_method,
+                paymentAmount: parseFloat(sale.payment_amount || 0),
+                due: parseFloat(sale.due_amount || 0),
+                customerPhone: sale.customer_phone,
+                date: sale.created_at
+            }));
+            
+            localStorage.setItem('sales', JSON.stringify(sales));
+        }
+    } catch (error) {
+        console.error('Sales sync error:', error);
+        throw error;
+    }
+}
+
+async function syncDues() {
+    try {
+        const { data, error } = await supabase
+            .from('dues')
+            .select('*')
+            .order('created_at', { ascending: false });
+        
+        if (error) throw error;
+        
+        if (data) {
+            dues = data.map(due => ({
+                id: due.id,
+                type: due.type,
+                referenceId: due.reference_id,
+                customerPhone: due.customer_phone,
+                amount: parseFloat(due.amount || 0),
+                date: due.created_at,
+                status: due.status
+            }));
+            
+            localStorage.setItem('dues', JSON.stringify(dues));
+        }
+    } catch (error) {
+        console.error('Dues sync error:', error);
+        throw error;
+    }
+}
+
+// ========== PENDING SYNC QUEUE ==========
+function addToPendingSync(operation) {
+    pendingSync.push({
+        ...operation,
+        timestamp: new Date().toISOString(),
+        id: Math.random().toString(36).substr(2, 9)
+    });
+    localStorage.setItem('pendingSync', JSON.stringify(pendingSync));
+}
+
+async function processPendingSync() {
+    if (pendingSync.length === 0) return;
+    
+    const successfulOps = [];
+    
+    for (const operation of [...pendingSync]) {
+        try {
+            await executeSyncOperation(operation);
+            successfulOps.push(operation.id);
+        } catch (error) {
+            console.error('Failed to sync operation:', operation, error);
+        }
+    }
+    
+    // Remove successful operations from pending
+    pendingSync = pendingSync.filter(op => !successfulOps.includes(op.id));
+    localStorage.setItem('pendingSync', JSON.stringify(pendingSync));
+}
+
+async function executeSyncOperation(operation) {
+    switch (operation.type) {
+        case 'ADD_PRODUCT':
+            const { data: productData, error: productError } = await supabase
+                .from('products')
+                .insert([{
+                    sku: operation.data.sku,
+                    name: operation.data.name,
+                    category: operation.data.category,
+                    stock: operation.data.stock,
+                    price: operation.data.price
+                }])
+                .select();
+            
+            if (productError) throw productError;
+            break;
+            
+        case 'UPDATE_PRODUCT_STOCK':
+            const { error: stockError } = await supabase
+                .from('products')
+                .update({ stock: operation.data.stock })
+                .eq('sku', operation.data.sku);
+            
+            if (stockError) throw stockError;
+            break;
+            
+        case 'ADD_REPAIR':
+            const { data: repairData, error: repairError } = await supabase
+                .from('repairs')
+                .insert([{
+                    customer_name: operation.data.customerName,
+                    phone: operation.data.phone,
+                    device_type: operation.data.deviceType,
+                    issue: operation.data.issue,
+                    advance: operation.data.advance,
+                    estimated_cost: operation.data.estimatedCost,
+                    status: operation.data.status,
+                    pick_date: operation.data.pickDate,
+                    delivery_date: operation.data.deliveryDate
+                }])
+                .select();
+            
+            if (repairError) throw repairError;
+            break;
+            
+        case 'ADD_SALE':
+            const { data: saleData, error: saleError } = await supabase
+                .from('sales')
+                .insert([{
+                    items: operation.data.items,
+                    subtotal: operation.data.subtotal,
+                    payment_method: operation.data.paymentMethod,
+                    payment_amount: operation.data.paymentAmount,
+                    due_amount: operation.data.due,
+                    customer_phone: operation.data.customerPhone
+                }])
+                .select();
+            
+            if (saleError) throw saleError;
+            
+            // Sync due if any
+            if (operation.data.due > 0) {
+                await supabase
+                    .from('dues')
+                    .insert([{
+                        type: 'sale',
+                        reference_id: saleData[0].id,
+                        customer_phone: operation.data.customerPhone,
+                        amount: operation.data.due,
+                        status: 'Pending'
+                    }]);
+            }
+            break;
+    }
+}
+
+// ========== SYNC NOTIFICATION ==========
+function showSyncNotification(message) {
+    let notification = document.getElementById('syncNotification');
+    if (!notification) {
+        notification = document.createElement('div');
+        notification.id = 'syncNotification';
+        notification.style.cssText = `
+            position: fixed;
+            top: 70px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #0d6efd;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            z-index: 9999;
+            font-size: 14px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+        `;
+        document.body.appendChild(notification);
+    }
+    
+    notification.innerText = message;
+    notification.style.display = 'block';
+    
+    setTimeout(() => {
+        notification.style.display = 'none';
+    }, 3000);
+}
 
 // ========== BLUETOOTH PRINTER SUPPORT ==========
 let bluetoothDevice = null;
@@ -710,35 +1056,25 @@ async function printViaBluetooth(text) {
     }
 
     try {
-        let escpos = new Uint8Array([
-            0x1B, 0x40,
-            0x1B, 0x61, 0x01,
-            ...encodeText("ආයුබෝවන්\n"),
-            ...encodeText("PATHIRAGE ELECTRONICS\n"),
-            0x1B, 0x61, 0x00,
-            ...encodeText("Naranovita, Elpitiya\n"),
-            ...encodeText("Hotline: 070 607 7 607\n"),
-            0x1B, 0x21, 0x00,
-            ...encodeText("----------------------------\n"),
-            ...encodeText(text),
-            ...encodeText("----------------------------\n"),
-            ...encodeText("පැමිණි ඔබට ස්තූතියි !\n"),
-            0x1D, 0x56, 0x00,
-            0x0A, 0x0A
-        ]);
+        const encoder = new TextEncoder();
+        let commands = new Uint8Array([0x1B, 0x40]); // Initialize
+        
+        commands = new Uint8Array([...commands, ...encoder.encode("PATHIRAGE ELECTRONICS\n")]);
+        commands = new Uint8Array([...commands, ...encoder.encode("Naranovita, Elpitiya\n")]);
+        commands = new Uint8Array([...commands, ...encoder.encode("Hotline: 070 607 7 607\n")]);
+        commands = new Uint8Array([...commands, ...encoder.encode("----------------------------\n")]);
+        commands = new Uint8Array([...commands, ...encoder.encode(text)]);
+        commands = new Uint8Array([...commands, ...encoder.encode("----------------------------\n")]);
+        commands = new Uint8Array([...commands, ...encoder.encode("Thank you!\n")]);
+        commands = new Uint8Array([...commands, 0x0A, 0x0A, 0x0A]);
 
-        await bluetoothWriter.writeValue(escpos);
+        await bluetoothWriter.writeValue(commands);
         return true;
     } catch (error) {
         console.error("Print failed:", error);
         alert("❌ Print failed: " + error.message);
         return false;
     }
-}
-
-function encodeText(text) {
-    let encoder = new TextEncoder();
-    return encoder.encode(text);
 }
 
 // ========== BARCODE SCANNER ==========
@@ -815,6 +1151,7 @@ document.getElementById('paymentAmount').addEventListener('input', calculateDueA
 
 // ========== TEMP SALE DATA ==========
 let currentSale = null;
+let cart = [];
 
 // ========== SHOW SALE OPTIONS MODAL ==========
 function showSaleOptions() {
@@ -845,10 +1182,21 @@ function showSaleOptions() {
 async function executeSaleAction(action) {
     if (!currentSale) return;
 
-    // Deduct stock & save sale
+    // Deduct stock & save sale locally
     cart.forEach(item => {
         const invItem = inventory.find(i => i.sku === item.sku);
-        if (invItem) invItem.stock -= item.qty;
+        if (invItem) {
+            invItem.stock -= item.qty;
+            
+            // Sync stock update
+            addToPendingSync({
+                type: 'UPDATE_PRODUCT_STOCK',
+                data: {
+                    sku: invItem.sku,
+                    stock: invItem.stock
+                }
+            });
+        }
     });
 
     const finalSale = {
@@ -865,23 +1213,20 @@ async function executeSaleAction(action) {
 
     sales.push(finalSale);
     
-    if (finalSale.due > 0) {
-        const dues = JSON.parse(localStorage.getItem('dues')) || [];
-        dues.push({
-            id: dues.length ? Math.max(...dues.map(d => d.id)) + 1 : 1,
-            type: 'sale',
-            referenceId: finalSale.id,
-            customerPhone: finalSale.customerPhone,
-            amount: finalSale.due,
-            date: finalSale.date,
-            status: 'Pending'
-        });
-        localStorage.setItem('dues', JSON.stringify(dues));
-    }
+    // Add to sync queue
+    addToPendingSync({
+        type: 'ADD_SALE',
+        data: finalSale
+    });
 
-    // Save data
+    // Save data locally
     localStorage.setItem('inventory', JSON.stringify(inventory));
     localStorage.setItem('sales', JSON.stringify(sales));
+
+    // Try to sync immediately if online
+    if (isOnline) {
+        await processPendingSync();
+    }
 
     // Execute actions
     if (action === 'print' || action === 'both') {
@@ -1030,14 +1375,29 @@ function sendDueReminderSMS(phone, amount, type, referenceId) {
 }
 
 // ========== INIT APP ==========
-document.addEventListener('DOMContentLoaded', function() {
+async function initializeApp() {
+    // Set initial connection status
+    document.getElementById('connectionStatus').innerText = isOnline ? '🟢 Online' : '🔴 Offline';
+    document.getElementById('connectionStatus').className = isOnline ? 'sync-status online' : 'sync-status offline';
+    
     loadCategories();
-    updateDashboardStats();
-    renderInventory();
-    renderRepairs('all');
+    
+    // Try to sync data on app start if online
+    if (isOnline) {
+        await syncAllData();
+    } else {
+        // Load from local storage only
+        updateDashboardStats();
+        renderInventory();
+        renderRepairs('all');
+        renderDashboard();
+    }
+    
     setupDuePaymentsTab();
     setupNavigation();
-});
+}
+
+document.addEventListener('DOMContentLoaded', initializeApp);
 
 function setupNavigation() {
     document.querySelectorAll('.mobile-tab').forEach(tab => {
@@ -1083,7 +1443,6 @@ function setupDuePaymentsTab() {
 function renderDuePayments(type = 'all') {
     const container = document.getElementById('dueList');
     container.innerHTML = '';
-    const dues = JSON.parse(localStorage.getItem('dues')) || [];
     
     let filtered = [...dues];
     
@@ -1117,7 +1476,6 @@ function renderDuePayments(type = 'all') {
 }
 
 function sendDueReminder(dueId) {
-    const dues = JSON.parse(localStorage.getItem('dues')) || [];
     const due = dues.find(d => d.id === dueId);
     if (due && due.customerPhone) {
         sendDueReminderSMS(due.customerPhone, due.amount, due.type, due.referenceId);
@@ -1125,8 +1483,7 @@ function sendDueReminder(dueId) {
 }
 
 function markAsPaid(dueId) {
-    let dues = JSON.parse(localStorage.getItem('dues')) || [];
-    const dueIndex = dues.findIndex(d => d.id === dueId);
+    let dueIndex = dues.findIndex(d => d.id === dueId);
     if (dueIndex !== -1) {
         dues.splice(dueIndex, 1);
         localStorage.setItem('dues', JSON.stringify(dues));
@@ -1142,7 +1499,7 @@ function clearTodaySales() {
     sales = sales.filter(s => new Date(s.date).toDateString() !== today);
     localStorage.setItem('sales', JSON.stringify(sales));
     updateDashboardStats();
-    alert('✅ Today’s sales cleared from dashboard.');
+    alert('✅ Today's sales cleared from dashboard.');
 }
 
 function clearMonthSales() {
@@ -1151,7 +1508,7 @@ function clearMonthSales() {
     sales = sales.filter(s => new Date(s.date) < firstDay);
     localStorage.setItem('sales', JSON.stringify(sales));
     updateDashboardStats();
-    alert('✅ This month’s sales cleared from dashboard.');
+    alert('✅ This month's sales cleared from dashboard.');
 }
 
 // ========== REAL-TIME STATS ==========
@@ -1188,7 +1545,6 @@ function updateDashboardStats() {
         .reduce((sum, s) => sum + s.subtotal, 0);
     document.getElementById('monthlyProfit').innerText = `Rs ${monthSales.toFixed(2)}`;
 
-    const dues = JSON.parse(localStorage.getItem('dues')) || [];
     const dueCount = dues.length;
     document.getElementById('duePayments').innerText = dueCount;
 }
@@ -1277,7 +1633,7 @@ function triggerRepairSMS(repair, status, force = false) {
         case 'Completed':
             message = `Hi ${repair.customerName}, your ${repair.deviceType} repair is now COMPLETED. Thank you for trusting us!\n`;
             if (fee > 0) message += `Total Paid: Rs ${fee}\n`;
-            message += `Ticket ID: ${ticket}\nWe’re always here for your future needs!\n\n${shopInfo}`;
+            message += `Ticket ID: ${ticket}\nWe're always here for your future needs!\n\n${shopInfo}`;
             break;
         case 'CantRepair':
             message = `Hi ${repair.customerName}, we're sorry but after inspection we cannot repair your ${repair.deviceType}.\n`;
@@ -1448,14 +1804,28 @@ function saveProduct() {
 
     if (!sku || !name) return alert('Please fill required fields!');
 
-    inventory.push({ 
+    const newProduct = { 
         sku: sku, 
         name: name, 
         category: category, 
         stock: stock, 
         price: price 
-    });
+    };
+    
+    inventory.push(newProduct);
     localStorage.setItem('inventory', JSON.stringify(inventory));
+
+    // Add to sync queue
+    addToPendingSync({
+        type: 'ADD_PRODUCT',
+        data: newProduct
+    });
+
+    // Try to sync immediately if online
+    if (isOnline) {
+        processPendingSync();
+    }
+
     renderInventory();
     updateDashboardStats();
 
@@ -1469,6 +1839,21 @@ function editStock(sku) {
     if (newStock !== null && !isNaN(newStock)) {
         item.stock = parseInt(newStock);
         localStorage.setItem('inventory', JSON.stringify(inventory));
+        
+        // Add to sync queue
+        addToPendingSync({
+            type: 'UPDATE_PRODUCT_STOCK',
+            data: {
+                sku: item.sku,
+                stock: item.stock
+            }
+        });
+        
+        // Try to sync immediately if online
+        if (isOnline) {
+            processPendingSync();
+        }
+        
         renderInventory();
         updateDashboardStats();
     }
@@ -1608,6 +1993,7 @@ function saveRepair() {
         deviceType: device,
         issue: issue,
         advance: advance,
+        estimatedCost: 0,
         pickDate: pickDate || null,
         deliveryDate: deliveryDate || null,
         status: status,
@@ -1616,6 +2002,17 @@ function saveRepair() {
 
     repairs.push(newRepair);
     localStorage.setItem('repairs', JSON.stringify(repairs));
+
+    // Add to sync queue
+    addToPendingSync({
+        type: 'ADD_REPAIR',
+        data: newRepair
+    });
+
+    // Try to sync immediately if online
+    if (isOnline) {
+        processPendingSync();
+    }
 
     triggerRepairSMS(newRepair, status);
     updateDashboardStats();
@@ -1653,7 +2050,6 @@ function updateRepairStatus(id, newStatus) {
         const advance = parseFloat(repair.advance || 0);
         const due = fee - advance;
         if (due > 0) {
-            const dues = JSON.parse(localStorage.getItem('dues')) || [];
             dues.push({
                 id: dues.length ? Math.max(...dues.map(d => d.id)) + 1 : 1,
                 type: 'repair',
@@ -1671,7 +2067,6 @@ function updateRepairStatus(id, newStatus) {
         const fee = parseFloat(repair.estimatedCost || 0);
         const advance = parseFloat(repair.advance || 0);
         if (fee <= advance) {
-            let dues = JSON.parse(localStorage.getItem('dues')) || [];
             dues = dues.filter(d => !(d.type === 'repair' && d.referenceId === repair.id));
             localStorage.setItem('dues', JSON.stringify(dues));
         }
@@ -1687,8 +2082,6 @@ function updateRepairStatus(id, newStatus) {
 }
 
 // ========== POS & SALES ==========
-let cart = [];
-
 function addToCart(item) {
     const existing = cart.find(c => c.sku === item.sku);
     if (existing) {
@@ -1849,18 +2242,8 @@ function generateReport(type) {
                 <div class="d-flex justify-content-between"><strong>Total Revenue:</strong> <span>Rs ${totalSales.toFixed(2)}</span></div>
                 <div class="d-flex justify-content-between"><strong>Today's Sales:</strong> <span>Rs ${todaySales.toFixed(2)}</span></div>
                 <div class="d-flex justify-content-between"><strong>Transactions:</strong> <span>${sales.length}</span></div>
-                <button class="btn btn-refund btn-sm mt-3">💸 Refund Last Sale</button>
+                <button class="btn btn-refund btn-sm mt-3" onclick="refundLastSale()">💸 Refund Last Sale</button>
             `;
-            document.querySelector('.btn-refund').onclick = function() {
-                if (sales.length > 0) {
-                    const last = sales.pop();
-                    alert(`✅ Refunded: Rs ${last.subtotal.toFixed(2)}\nPayment method: ${last.paymentMethod}`);
-                    localStorage.setItem('sales', JSON.stringify(sales));
-                    updateDashboardStats();
-                } else {
-                    alert('No sales to refund.');
-                }
-            };
         } else if (type === 'repairs') {
             const statusCount = repairs.reduce((acc, r) => {
                 acc[r.status] = (acc[r.status] || 0) + 1;
@@ -1894,6 +2277,17 @@ function generateReport(type) {
             `;
         }
     }, 500);
+}
+
+function refundLastSale() {
+    if (sales.length > 0) {
+        const last = sales.pop();
+        alert(`✅ Refunded: Rs ${last.subtotal.toFixed(2)}\nPayment method: ${last.paymentMethod}`);
+        localStorage.setItem('sales', JSON.stringify(sales));
+        updateDashboardStats();
+    } else {
+        alert('No sales to refund.');
+    }
 }
 </script>
 
